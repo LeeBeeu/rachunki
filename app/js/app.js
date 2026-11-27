@@ -4,7 +4,7 @@ import {
   validateBill, formatPLN, isEmail, normalizeEmail, parseAmount, paidAmount, isoDate, oneOffFromDate, dueDate,
   periodsBack, historyByMonth, categoryTotals, billHistory,
   METHODS, methodLabel, nameKey, displayName, isMine, totalsBy, calendarWeeks, calendarEvents,
-  fileKey, formatBytes, checkAttachment, safeFileName, MAX_FILE_BYTES,
+  fileKey, formatBytes, checkAttachment, safeFileName, MAX_FILE_BYTES, occursIn,
 } from './calc.js';
 import { createStore } from './store.js';
 
@@ -466,7 +466,7 @@ const firstName = (name) => String(name).split(/[\s@]/)[0];
 
 /* ---------- Zapłata: faktyczna kwota i data ---------- */
 
-function openPaySheet(bill, p, payment) {
+function openPaySheet(bill, p, payment, { toFiles = false } = {}) {
   state.paying = { bill, period: p, payment };
   const monthName = new Date(Number(p.slice(0, 4)), Number(p.slice(5)) - 1, 1).toLocaleDateString('pl-PL', { month: 'long', year: 'numeric' });
   $('payTitle').textContent = `${bill.name} · ${monthName}`;
@@ -487,7 +487,13 @@ function openPaySheet(bill, p, payment) {
   $('fileErr').hidden = true;
   renderFiles();
   $('paySheet').hidden = false;
-  $('pAmount').focus();
+  $('paySheet').querySelector('.panel').scrollTop = 0;
+  if (toFiles) {
+    $('attachH').scrollIntoView({ block: 'start', behavior: 'smooth' });
+  } else if (!payment && !Number(bill.amount)) {
+    // Klawiatura tylko wtedy, gdy trzeba wpisać kwotę – inaczej zasłania załączniki.
+    $('pAmount').focus();
+  }
 }
 
 /* ---------- Załączniki ---------- */
@@ -498,8 +504,9 @@ function renderFiles() {
   if (!state.paying) return;
   const { bill, period: p } = state.paying;
   $('fileAdd').hidden = state.filesBlocked;
+  $('fileHint').classList.toggle('err', state.filesBlocked);
   if (state.filesBlocked) {
-    $('fileHint').textContent = 'Załączniki wymagają dopisania nowych reguł w Firebase (Firestore → Rules). Instrukcja w README.';
+    $('fileHint').textContent = 'Dodawanie załączników jest wyłączone: w Firebase trzeba zaktualizować reguły (Firestore Database → Rules → wklej nowe reguły → Publish).';
     return;
   }
   $('fileHint').textContent = 'Np. faktura albo potwierdzenie przelewu: zdjęcie z aparatu lub galerii albo PDF do 5 MB. Plik zapisuje się od razu, także bez zapłaty.';
@@ -741,6 +748,20 @@ function openBillForm(bill) {
   $('kindRecurring').disabled = !!bill && once;
   $('kindOnce').disabled = !!bill && !once;
   setFormKind(once ? 'once' : 'recurring');
+  // Załączniki za oglądany miesiąc (np. faktura za listopad).
+  const p = period();
+  const showFiles = !!bill && occursIn(bill, p);
+  $('billFiles').hidden = !showFiles;
+  if (showFiles) {
+    const n = (state.files[fileKey(bill.id, p)] || []).length;
+    $('billFilesText').textContent = `Załączniki za ${monthLong(p)}: ${n || 'brak'}`;
+    $('billFilesBtn').textContent = n ? '📎 Zobacz / dodaj' : '📎 Dodaj załącznik';
+    $('billFilesBtn').onclick = () => {
+      $('billSheet').hidden = true;
+      const payment = Object.values(state.payments).find((x) => x.billId === bill.id && x.period === p) || null;
+      openPaySheet(bill, p, payment, { toFiles: true });
+    };
+  }
   $('billSheet').hidden = false;
   if (!bill) $('fName').focus();
 }

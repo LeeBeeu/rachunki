@@ -132,6 +132,10 @@
         <label>Do miesiąca <span class="opt">(opcjonalnie)</span><input id="fEnd" type="month"></label>
       </div>
       <label>Notatka <span class="opt">(nr konta, jak płacić)</span><input id="fNote" maxlength="200" autocomplete="off"></label>
+      <div class="bill-files" id="billFiles" hidden>
+        <span id="billFilesText">Załączniki</span>
+        <button type="button" class="btn" id="billFilesBtn">📎 Załączniki</button>
+      </div>
       <p class="err" id="fErr" role="alert" hidden></p>
       <div class="actions">
         <button type="button" class="danger" id="delBtn" hidden>Usuń</button>

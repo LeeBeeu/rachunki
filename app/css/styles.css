@@ -271,3 +271,5 @@ label.btn { flex-direction: row; color: var(--accent); border-color: var(--accen
 .view-body .pdf-card { text-align: center; color: var(--muted); display: flex; flex-direction: column; gap: 6px; align-items: center; padding: 20px; }
 .view-body .pdf-card b { color: var(--fg); overflow-wrap: anywhere; }
 #fileErr { white-space: pre-line; }
+.bill-files { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; border: 1px dashed var(--line); border-radius: 10px; padding: 8px 10px; font-size: .88rem; }
+#fileHint.err { color: var(--late); font-weight: 600; }
