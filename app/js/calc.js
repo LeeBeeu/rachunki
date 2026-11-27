@@ -353,3 +353,44 @@ export function calendarEvents(items, payments, bills) {
   }
   return out;
 }
+
+/* ---------- Załączniki ---------- */
+
+/** Pliki trzymamy w Firestore w częściach (dokument może mieć do 1 MiB). */
+export const CHUNK_CHARS = 800000;
+export const MAX_FILE_BYTES = 5 * 1024 * 1024;
+export const MAX_FILES_PER_ITEM = 10;
+export const ACCEPTED_TYPES = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif', 'image/gif'];
+
+/** Klucz załączników jednej płatności w jednym miesiącu (ten sam co id zapłaty). */
+export const fileKey = (billId, period) => paymentId(billId, period);
+
+/** Dzieli tekst (base64) na części po `size` znaków. */
+export function chunkString(str, size = CHUNK_CHARS) {
+  const out = [];
+  for (let i = 0; i < str.length; i += size) out.push(str.slice(i, i + size));
+  return out.length ? out : [''];
+}
+
+/** 1536 → '1,5 KB', 2 400 000 → '2,3 MB'. */
+export function formatBytes(n) {
+  const nf = (v) => new Intl.NumberFormat('pl-PL', { maximumFractionDigits: 1 }).format(v);
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${nf(n / 1024)} KB`;
+  return `${nf(n / 1024 / 1024)} MB`;
+}
+
+/** Sprawdza plik przed wysłaniem; zwraca komunikat błędu albo ''. existing = liczba już dodanych. */
+export function checkAttachment({ type, size, name }, existing = 0) {
+  if (existing >= MAX_FILES_PER_ITEM) return `Można dodać najwyżej ${MAX_FILES_PER_ITEM} załączników do jednej płatności.`;
+  const isPdf = type === 'application/pdf' || /\.pdf$/i.test(name || '');
+  if (!isPdf && !String(type).startsWith('image/')) return 'Można dodać zdjęcie albo plik PDF.';
+  if (isPdf && size > MAX_FILE_BYTES) return `Plik PDF jest za duży (${formatBytes(size)}). Limit to ${formatBytes(MAX_FILE_BYTES)}.`;
+  return '';
+}
+
+/** Bezpieczna nazwa pliku do zapisu/pobrania. */
+export function safeFileName(name, fallback = 'zalacznik') {
+  const clean = String(name || '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').trim().slice(0, 120);
+  return clean || fallback;
+}

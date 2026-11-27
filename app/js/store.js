@@ -8,7 +8,7 @@
 //   households/{hid}/payments/{billId_RRRR-MM}  { billId, period, amount, paidAt, paidBy, paidByName }
 
 import { firebaseConfig } from './firebase-config.js';
-import { normalizeEmail, paymentId, nameKey } from './calc.js';
+import { normalizeEmail, paymentId, nameKey, chunkString } from './calc.js';
 
 const FB = 'https://www.gstatic.com/firebasejs/10.12.2';
 
@@ -29,7 +29,10 @@ function createLocalStore() {
     let d;
     try { d = JSON.parse(localStorage.getItem(KEY)); } catch { d = null; }
     d = d || {};
-    return { bills: d.bills || {}, payments: d.payments || {}, household: { names: {}, children: [], ...(d.household || {}) } };
+    return {
+      bills: d.bills || {}, payments: d.payments || {}, files: d.files || {}, chunks: d.chunks || {},
+      household: { names: {}, children: [], ...(d.household || {}) },
+    };
   };
   let data = load();
   const save = () => {
@@ -38,6 +41,14 @@ function createLocalStore() {
   };
   window.addEventListener('storage', (e) => { if (e.key === KEY) { data = load(); listeners.forEach((fn) => fn()); } });
   const subscribe = (fn) => { listeners.add(fn); fn(); return () => listeners.delete(fn); };
+  const saveStrict = () => { localStorage.setItem(KEY, JSON.stringify(data)); listeners.forEach((fn) => fn()); };
+  const dropFiles = (pred) => {
+    for (const [fid, f] of Object.entries(data.files)) {
+      if (!pred(f)) continue;
+      for (let i = 0; i < f.chunks; i++) delete data.chunks[`${fid}_${i}`];
+      delete data.files[fid];
+    }
+  };
   const id = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
   const me = { uid: 'local', name: 'Ty', email: '' };
 
@@ -70,15 +81,36 @@ function createLocalStore() {
     async clearData(withBills) {
       const n = Object.keys(data.payments).length + (withBills ? Object.keys(data.bills).length : 0);
       data.payments = {};
-      if (withBills) data.bills = {};
+      if (withBills) { data.bills = {}; dropFiles(() => true); }
       save();
       return n;
     },
     async deleteBill(billId) {
       delete data.bills[billId];
       for (const [pid, p] of Object.entries(data.payments)) if (p.billId === billId) delete data.payments[pid];
+      dropFiles((f) => f.billId === billId);
       save();
     },
+    watchFiles(from, to, cb) {
+      return subscribe(() => cb(Object.entries(data.files)
+        .filter(([, f]) => f.period >= from && f.period <= to).map(([fid, f]) => ({ id: fid, ...f }))));
+    },
+    async addFile(meta, base64) {
+      const fid = id();
+      const parts = chunkString(base64);
+      parts.forEach((part, i) => { data.chunks[`${fid}_${i}`] = part; });
+      data.files[fid] = { ...meta, chunks: parts.length, createdAt: new Date().toISOString(), createdBy: me.name };
+      try {
+        saveStrict();
+      } catch (e) {
+        dropFiles((f) => f === data.files[fid]);
+        throw Object.assign(new Error('Brak miejsca w pamięci przeglądarki.'), { code: 'local-quota' });
+      }
+    },
+    async getFileData(file) {
+      return Array.from({ length: file.chunks }, (_, i) => data.chunks[`${file.id}_${i}`] || '').join('');
+    },
+    async deleteFile(file) { dropFiles((f) => f === data.files[file.id]); save(); },
     async markPaid(bill, period, extra = {}) {
       data.payments[paymentId(bill.id, period)] = {
         billId: bill.id, period, amount: bill.amount || 0, paidAt: new Date().toISOString(), paidBy: me.uid, paidByName: me.name,
@@ -205,7 +237,13 @@ async function createCloudStore() {
     async updateBill(billId, bill) { await fs.updateDoc(fs.doc(col('bills'), billId), bill); },
     async clearData(withBills) {
       const refs = (await fs.getDocs(col('payments'))).docs.map((d) => d.ref);
-      if (withBills) refs.push(...(await fs.getDocs(col('bills'))).docs.map((d) => d.ref));
+      if (withBills) {
+        refs.push(...(await fs.getDocs(col('bills'))).docs.map((d) => d.ref));
+        // Załączniki: przy starych regułach (bez files) pomiń bez błędu.
+        for (const name of ['files', 'fileChunks']) {
+          try { refs.push(...(await fs.getDocs(col(name))).docs.map((d) => d.ref)); } catch (e) { console.warn(e); }
+        }
+      }
       // Firestore przyjmuje do 500 operacji w jednej paczce.
       for (let i = 0; i < refs.length; i += 400) {
         const batch = fs.writeBatch(db);
@@ -216,9 +254,41 @@ async function createCloudStore() {
     },
     async deleteBill(billId) {
       const paid = await fs.getDocs(fs.query(col('payments'), fs.where('billId', '==', billId)));
+      let files = [];
+      try { files = (await fs.getDocs(fs.query(col('files'), fs.where('billId', '==', billId)))).docs; } catch (e) { console.warn(e); }
+      const refs = paid.docs.map((d) => d.ref);
+      for (const f of files) {
+        refs.push(f.ref);
+        for (let i = 0; i < (f.data().chunks || 0); i++) refs.push(fs.doc(col('fileChunks'), `${f.id}_${i}`));
+      }
+      refs.push(fs.doc(col('bills'), billId));
+      for (let i = 0; i < refs.length; i += 400) {
+        const batch = fs.writeBatch(db);
+        refs.slice(i, i + 400).forEach((r) => batch.delete(r));
+        await batch.commit();
+      }
+    },
+    watchFiles(from, to, cb, onError) {
+      const q = fs.query(col('files'), fs.where('period', '>=', from), fs.where('period', '<=', to));
+      return fs.onSnapshot(q, (s) => cb(s.docs.map((d) => ({ id: d.id, ...d.data() }))), onError);
+    },
+    async addFile(meta, base64) {
+      const ref = fs.doc(col('files'));
+      const parts = chunkString(base64);
+      // Najpierw części, na końcu opis – plik pojawia się na liście dopiero, gdy jest kompletny.
+      for (let i = 0; i < parts.length; i++) {
+        await fs.setDoc(fs.doc(col('fileChunks'), `${ref.id}_${i}`), { fileId: ref.id, index: i, data: parts[i] });
+      }
+      await fs.setDoc(ref, { ...meta, chunks: parts.length, createdAt: new Date().toISOString(), createdBy: user.name, createdByEmail: user.email });
+    },
+    async getFileData(file) {
+      const snaps = await Promise.all(Array.from({ length: file.chunks }, (_, i) => fs.getDoc(fs.doc(col('fileChunks'), `${file.id}_${i}`))));
+      return snaps.map((sn) => (sn.exists() ? sn.data().data : '')).join('');
+    },
+    async deleteFile(file) {
       const batch = fs.writeBatch(db);
-      paid.docs.forEach((d) => batch.delete(d.ref));
-      batch.delete(fs.doc(col('bills'), billId));
+      batch.delete(fs.doc(col('files'), file.id));
+      for (let i = 0; i < file.chunks; i++) batch.delete(fs.doc(col('fileChunks'), `${file.id}_${i}`));
       await batch.commit();
     },
     async markPaid(bill, period, extra = {}) {

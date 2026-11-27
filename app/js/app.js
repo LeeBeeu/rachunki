@@ -4,6 +4,7 @@ import {
   validateBill, formatPLN, isEmail, normalizeEmail, parseAmount, paidAmount, isoDate, oneOffFromDate, dueDate,
   periodsBack, historyByMonth, categoryTotals, billHistory,
   METHODS, methodLabel, nameKey, displayName, isMine, totalsBy, calendarWeeks, calendarEvents,
+  fileKey, formatBytes, checkAttachment, safeFileName, MAX_FILE_BYTES,
 } from './calc.js';
 import { createStore } from './store.js';
 
@@ -35,6 +36,10 @@ const state = {
   openBillId: null,
   mineOnly: false,
   calDay: null,
+  files: {},
+  unsubFiles: null,
+  filesBlocked: false,
+  viewUrl: null,
   nameSaved: false,
 };
 
@@ -292,6 +297,20 @@ function watchPayments() {
     state.payments = p;
     render();
   }, (e) => console.error(e));
+  state.unsubFiles?.();
+  state.unsubFiles = state.store.watchFiles(periodKey(from.y, from.m), period(), (list) => {
+    state.filesBlocked = false;
+    const map = {};
+    for (const f of list) (map[fileKey(f.billId, f.period)] ||= []).push(f);
+    for (const arr of Object.values(map)) arr.sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+    state.files = map;
+    render();
+    if (!$('paySheet').hidden) renderFiles();
+  }, (e) => {
+    console.error(e);
+    // Stare reguły Firestore (bez załączników) – reszta aplikacji działa dalej.
+    if (e?.code === 'permission-denied') { state.filesBlocked = true; if (!$('paySheet').hidden) renderFiles(); }
+  });
 }
 
 function stopWatching() {
@@ -299,6 +318,9 @@ function stopWatching() {
   state.unsub = [];
   state.unsubPayments?.();
   state.unsubPayments = null;
+  state.unsubFiles?.();
+  state.unsubFiles = null;
+  state.files = {};
   state.unsubHistory?.();
   state.unsubHistory = null;
   state.historyPayments = [];
@@ -382,6 +404,7 @@ function billRow(item, p) {
       !payment && bill.payer && isCloud() ? el('span', { className: 'chip who', textContent: `płaci ${nameOf(bill.payer)}` }) : null,
       bill.forWhom ? el('span', { className: 'chip', textContent: bill.forWhom }) : null,
       !payment && bill.method === 'gotowka' ? el('span', { className: 'chip', textContent: 'gotówka' }) : null,
+      clipChip(bill, p, payment),
       el('span', { textContent: Number(bill.every) === 0 ? `${bill.category} · jednorazowo` : bill.category }),
       bill.note ? el('span', { className: 'note', textContent: bill.note }) : null));
   info.onclick = () => openBillForm(bill);
@@ -411,6 +434,15 @@ function renderOverdue() {
       return el('div', { className: 'item' },
         el('span', { textContent: `${bill.name} – ${due.toLocaleDateString('pl-PL', { day: 'numeric', month: 'long' })}${bill.amount ? `, ${formatPLN(bill.amount)}` : ''}` }), btn);
     })));
+}
+
+/** Znaczek 📎 z liczbą załączników; stuknięcie otwiera okno płatności z załącznikami. */
+function clipChip(bill, p, payment) {
+  const n = (state.files[fileKey(bill.id, p)] || []).length;
+  if (!n) return null;
+  const chip = el('button', { type: 'button', className: 'chip clip', textContent: `📎 ${n}`, ariaLabel: `Załączniki: ${n}` });
+  chip.onclick = (e) => { e.stopPropagation(); openPaySheet(bill, p, payment); };
+  return chip;
 }
 
 async function togglePaid(bill, p, payment) {
@@ -452,8 +484,145 @@ function openPaySheet(bill, p, payment) {
   $('unpayBtn').textContent = 'Cofnij zapłatę';
   $('paySave').textContent = payment ? 'Zapisz' : 'Zapłacone';
   $('pErr').hidden = true;
+  $('fileErr').hidden = true;
+  renderFiles();
   $('paySheet').hidden = false;
   $('pAmount').focus();
+}
+
+/* ---------- Załączniki ---------- */
+
+function renderFiles() {
+  const box = $('fileList');
+  box.textContent = '';
+  if (!state.paying) return;
+  const { bill, period: p } = state.paying;
+  $('fileAdd').hidden = state.filesBlocked;
+  if (state.filesBlocked) {
+    $('fileHint').textContent = 'Załączniki wymagają dopisania nowych reguł w Firebase (Firestore → Rules). Instrukcja w README.';
+    return;
+  }
+  $('fileHint').textContent = 'Np. faktura albo potwierdzenie przelewu: zdjęcie z aparatu lub galerii albo PDF do 5 MB. Plik zapisuje się od razu, także bez zapłaty.';
+  for (const f of state.files[fileKey(bill.id, p)] || []) {
+    const isPdf = f.type === 'application/pdf';
+    const open = el('button', { type: 'button', textContent: 'Otwórz' });
+    open.onclick = () => openFile(f, open);
+    const del = el('button', { type: 'button', className: 'danger', textContent: 'Usuń' });
+    del.onclick = async () => {
+      if (!del.dataset.confirm) { del.dataset.confirm = '1'; del.textContent = 'Na pewno?'; return; }
+      del.disabled = true;
+      try { await state.store.deleteFile(f); toast(`Usunięto: ${f.name}`); } catch (e) { console.error(e); fileError('Nie udało się usunąć pliku.'); del.disabled = false; }
+    };
+    const when = f.createdAt ? new Date(f.createdAt).toLocaleDateString('pl-PL', { day: 'numeric', month: 'short' }) : '';
+    box.append(el('li', {},
+      el('i', { className: `ftype ${isPdf ? 'pdf' : 'img'}`, textContent: isPdf ? 'PDF' : 'FOTO' }),
+      el('span', {}, f.name, el('small', { textContent: [formatBytes(f.size), when, f.createdBy ? firstName(f.createdBy) : ''].filter(Boolean).join(' · ') })),
+      open, del));
+  }
+}
+
+function fileError(text) {
+  $('fileErr').textContent = text;
+  $('fileErr').hidden = false;
+}
+
+/** Zdjęcie → JPEG, dłuższy bok do 2000 px (faktura dalej czytelna, plik ok. 0,3–0,8 MB). */
+async function compressImage(file) {
+  let bmp;
+  try { bmp = await createImageBitmap(file); } catch { return null; }
+  const scale = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(bmp.width * scale);
+  canvas.height = Math.round(bmp.height * scale);
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+  bmp.close?.();
+  return new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.8));
+}
+
+const toBase64 = (blob) => new Promise((resolve, reject) => {
+  const r = new FileReader();
+  r.onload = () => resolve(String(r.result).split(',')[1] || '');
+  r.onerror = () => reject(r.error);
+  r.readAsDataURL(blob);
+});
+
+async function addFiles(list) {
+  const { bill, period: p } = state.paying;
+  $('fileErr').hidden = true;
+  const errors = [];
+  let added = 0;
+  for (const file of list) {
+    const existing = (state.files[fileKey(bill.id, p)] || []).length + added;
+    const problem = checkAttachment(file, existing);
+    if (problem) { errors.push(`${file.name}: ${problem}`); continue; }
+    const busy = el('li', { className: 'busy' }, el('i', { className: 'ftype', textContent: '…' }),
+      el('span', {}, file.name, el('small', { textContent: 'Zapisywanie…' })));
+    $('fileList').append(busy);
+    try {
+      let blob = file;
+      let name = safeFileName(file.name, 'faktura');
+      let type = file.type || (/\.pdf$/i.test(file.name) ? 'application/pdf' : 'image/jpeg');
+      if (type.startsWith('image/')) {
+        const small = await compressImage(file);
+        if (small && small.size < file.size) {
+          blob = small;
+          type = 'image/jpeg';
+          name = name.replace(/\.[a-z0-9]+$/i, '') + '.jpg';
+        } else if (!small && file.size > MAX_FILE_BYTES) {
+          throw Object.assign(new Error('decode'), { code: 'decode' });
+        }
+      }
+      if (blob.size > MAX_FILE_BYTES) throw Object.assign(new Error('size'), { code: 'size' });
+      await state.store.addFile({ billId: bill.id, period: p, name, type, size: blob.size }, await toBase64(blob));
+      added += 1;
+      toast(`Dodano: ${name}`);
+    } catch (e) {
+      console.error(e);
+      errors.push(e?.code === 'permission-denied'
+        ? 'Brak dostępu: dopisz nowe reguły w Firebase (Firestore → Rules), instrukcja w README.'
+        : e?.code === 'local-quota' ? 'Brak miejsca w pamięci przeglądarki (tryb lokalny).'
+          : e?.code === 'size' ? `${file.name}: plik jest za duży (limit ${formatBytes(MAX_FILE_BYTES)}).`
+            : e?.code === 'decode' ? `${file.name}: nie udało się odczytać zdjęcia. Spróbuj zrobić zdjęcie jeszcze raz albo zapisać je jako JPG.`
+              : `${file.name}: nie udało się zapisać. Sprawdź połączenie i spróbuj ponownie.`);
+    }
+    busy.remove();
+  }
+  renderFiles();
+  if (errors.length) fileError(errors.join('\n'));
+}
+
+async function openFile(f, btn) {
+  btn.disabled = true;
+  btn.textContent = 'Wczytuję…';
+  try {
+    const b64 = await state.store.getFileData(f);
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const blob = new Blob([bytes], { type: f.type || 'application/octet-stream' });
+    if (state.viewUrl) URL.revokeObjectURL(state.viewUrl);
+    state.viewUrl = URL.createObjectURL(blob);
+    $('viewTitle').textContent = f.name;
+    const body = $('viewBody');
+    body.textContent = '';
+    if (f.type.startsWith('image/')) {
+      body.append(el('img', { src: state.viewUrl, alt: f.name }));
+    } else {
+      body.append(el('div', { className: 'pdf-card' }, el('b', { textContent: f.name }),
+        el('span', { textContent: `Plik PDF · ${formatBytes(f.size)}` }),
+        el('span', { textContent: 'Stuknij „Pobierz”, a telefon otworzy go w przeglądarce PDF.' })));
+    }
+    $('viewOpen').href = state.viewUrl;
+    $('viewDownload').href = state.viewUrl;
+    $('viewDownload').download = f.name;
+    $('viewSheet').hidden = false;
+  } catch (e) {
+    console.error(e);
+    fileError('Nie udało się otworzyć pliku. Sprawdź połączenie i spróbuj ponownie.');
+  }
+  btn.disabled = false;
+  btn.textContent = 'Otwórz';
 }
 
 async function savePayment(e) {
@@ -765,6 +934,11 @@ function bindEvents() {
   $('fltMine').onclick = () => setMine(true);
   $('kindOnce').onclick = () => setFormKind('once');
   $('payForm').addEventListener('submit', savePayment);
+  $('fileInput').addEventListener('change', async (e) => {
+    const list = [...e.target.files];
+    e.target.value = '';
+    if (list.length) await addFiles(list);
+  });
   $('unpayBtn').onclick = unpay;
   $('tabBoard').onclick = () => goView('board');
   $('tabCalendar').onclick = () => goView('calendar');
@@ -1123,7 +1297,8 @@ function renderCalDay(ev, p) {
         : [STATUS_TEXT[i.status], i.bill.payer && isCloud() ? `płaci ${nameOf(i.bill.payer)}` : '', i.bill.forWhom, i.bill.method === 'gotowka' ? 'gotówka' : '']
           .filter(Boolean).join(' · ');
       const li = el('li', {}, el('i', { className: `dot ${i.status}` }),
-        el('span', {}, i.bill.name, el('small', { textContent: i.bill.payee ? `${i.bill.payee} · ${sub}` : sub })),
+        el('span', {}, i.bill.name, el('small', { textContent: [i.bill.payee, sub,
+          (state.files[fileKey(i.bill.id, p)] || []).length ? `📎 ${(state.files[fileKey(i.bill.id, p)] || []).length}` : ''].filter(Boolean).join(' · ') })),
         el('b', { textContent: amount ? formatPLN(amount) : 'zmienna' }));
       li.onclick = () => openPaySheet(i.bill, p, i.payment);
       li.style.cursor = 'pointer';

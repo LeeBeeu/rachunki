@@ -232,3 +232,24 @@ test('kalendarz: terminy i zapłaty w dniach', () => {
   assert.deepEqual(ev.get('2026-11-20').due.map((i) => [i.bill.id, i.status]), [['p', 'soon']]);
   assert.deepEqual(ev.get('2026-11-08').paid.map((x) => x.bill.id), ['w', 'p']);
 });
+
+import { chunkString, formatBytes, checkAttachment, safeFileName, fileKey, MAX_FILES_PER_ITEM } from '../app/js/calc.js';
+
+test('załączniki: części, rozmiary, sprawdzanie, nazwy', () => {
+  assert.deepEqual(chunkString('abcdefg', 3), ['abc', 'def', 'g']);
+  assert.deepEqual(chunkString('', 3), ['']);
+  assert.equal(chunkString('x'.repeat(1700000)).length, 3);
+  assert.equal(chunkString('abcdefg', 3).join(''), 'abcdefg');
+  assert.equal(formatBytes(500), '500 B');
+  assert.equal(formatBytes(1536), '1,5 KB');
+  assert.equal(formatBytes(2.5 * 1024 * 1024), '2,5 MB');
+  assert.equal(checkAttachment({ type: 'application/pdf', size: 1000, name: 'f.pdf' }), '');
+  assert.equal(checkAttachment({ type: 'image/jpeg', size: 9e6, name: 'a.jpg' }), '');
+  assert.match(checkAttachment({ type: 'application/pdf', size: 6e6, name: 'f.pdf' }), /za duży/);
+  assert.match(checkAttachment({ type: 'application/zip', size: 10, name: 'a.zip' }), /zdjęcie albo plik PDF/);
+  assert.equal(checkAttachment({ type: '', size: 10, name: 'Faktura.PDF' }), '');
+  assert.match(checkAttachment({ type: 'image/png', size: 1 }, MAX_FILES_PER_ITEM), /najwyżej/);
+  assert.equal(safeFileName('faktura/11:2026?.pdf'), 'faktura_11_2026_.pdf');
+  assert.equal(safeFileName('   '), 'zalacznik');
+  assert.equal(fileKey('b1', '2026-11'), 'b1_2026-11');
+});

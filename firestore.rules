@@ -43,6 +43,13 @@ service cloud.firestore {
       match /payments/{paymentId} {
         allow read, write: if isMember(hid);
       }
+      // Załączniki (np. faktury): opis pliku i jego części.
+      match /files/{fileId} {
+        allow read, write: if isMember(hid);
+      }
+      match /fileChunks/{chunkId} {
+        allow read, write: if isMember(hid);
+      }
     }
   }
 }

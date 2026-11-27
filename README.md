@@ -11,6 +11,9 @@ stałych płatności: woda, prąd, czynsz, przedszkole, ubezpieczenia.
   Płatność bez kwoty (np. prąd, gaz) ma kwotę zmienną: przy odhaczaniu aplikacja pyta, ile zapłacono.
 - **Jednorazowe wydatki** (naprawa, prezent, większe zakupy): przycisk **+ Dodaj → Jednorazowy wydatek**, z datą.
 - **Odbiorca**: komu płacisz – firma albo osoba (np. Wodociągi Miejskie, pani Kasia). Pole podpowiada wpisanych już odbiorców.
+- **Załączniki** (np. faktura, potwierdzenie przelewu): w oknie płatności (stuknij kwotę) → **+ Dodaj plik**.
+  Zdjęcie z aparatu lub galerii (zmniejszane automatycznie) albo PDF do 5 MB, do 10 plików na płatność w miesiącu.
+  Pliki są w Firestore (w częściach), więc działa to w darmowym planie Spark. Na liście widać znaczek 📎.
 - **Kto płaci**: płatność można przypisać do konkretnej osoby (albo „Ktokolwiek”). Przy zapłacie zapisuje się,
   kto faktycznie zapłacił. Filtr **Moje do zapłaty** pokazuje tylko Twoje pozycje.
 - **Dotyczy**: konkretne dziecko albo cała rodzina (lista dzieci w ☰ → Dzieci).
@@ -76,6 +79,12 @@ wystarcza dla rodziny i nie wymaga podawania karty.
 
    Te wartości nie są tajne i mogą być w repozytorium. Dane chronią reguły z kroku 5.
 7. Podbij `VERSION` w `app/sw.js` i wypchnij zmiany na gałąź `main`. GitHub Pages opublikuje aplikację.
+
+### Aktualizacja reguł (załączniki)
+
+Jeśli reguły były wklejone przed dodaniem załączników, wklej ponownie całą treść
+[`firestore.rules`](firestore.rules) w Firestore → Rules i kliknij **Publish**.
+Bez tego aplikacja działa, ale przycisk „Dodaj plik” jest ukryty, a w oknie płatności pojawia się podpowiedź.
 
 ## Pierwsze uruchomienie
 

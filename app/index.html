@@ -156,6 +156,16 @@
         <label>Forma<select id="pMethod"></select></label>
       </div>
       <p class="hint" id="payWho"></p>
+      <section class="attach" aria-labelledby="attachH">
+        <div class="attach-head">
+          <h3 id="attachH">Załączniki</h3>
+          <label class="btn" for="fileInput" id="fileAdd">+ Dodaj plik</label>
+          <input type="file" id="fileInput" accept="image/*,application/pdf,.pdf" multiple hidden>
+        </div>
+        <ul class="files" id="fileList"></ul>
+        <p class="hint" id="fileHint">Np. faktura albo potwierdzenie przelewu: zdjęcie z aparatu lub galerii albo PDF do 5 MB. Plik zapisuje się od razu, także bez zapłaty.</p>
+        <p class="err" id="fileErr" role="alert" hidden></p>
+      </section>
       <p class="err" id="pErr" role="alert" hidden></p>
       <div class="actions">
         <button type="button" class="danger" id="unpayBtn">Cofnij zapłatę</button>
@@ -164,6 +174,19 @@
         <button type="submit" class="primary" id="paySave">Zapisz</button>
       </div>
     </form>
+  </div>
+
+  <!-- Podgląd załącznika -->
+  <div class="sheet" id="viewSheet" hidden>
+    <div class="panel viewer">
+      <div class="panel-head"><h2 id="viewTitle">Załącznik</h2><button class="icon-btn" data-close aria-label="Zamknij">✕</button></div>
+      <div id="viewBody" class="view-body"></div>
+      <div class="actions">
+        <span class="spacer"></span>
+        <a class="btn" id="viewOpen" target="_blank" rel="noopener">Otwórz w nowym oknie</a>
+        <a class="btn primary" id="viewDownload">Pobierz</a>
+      </div>
+    </div>
   </div>
 
   <!-- Menu: rodzina, wszystkie płatności, konto -->
@@ -202,7 +225,7 @@
         <p class="hint">Np. po wpisaniu danych na próbę. Rodzina, dzieci i konto zostają. Usuwa dane dla wszystkich domowników i nie da się tego cofnąć.</p>
         <div class="clear-options" role="radiogroup" aria-label="Co usunąć">
           <label class="radio"><input type="radio" name="clearWhat" value="payments" checked> Tylko historię zapłat <span class="opt">(odhaczenia; płatności zostają)</span></label>
-          <label class="radio"><input type="radio" name="clearWhat" value="all"> Wszystko <span class="opt">(wszystkie płatności i zapłaty)</span></label>
+          <label class="radio"><input type="radio" name="clearWhat" value="all"> Wszystko <span class="opt">(wszystkie płatności, zapłaty i załączniki)</span></label>
         </div>
         <form id="clearForm" class="inline">
           <input id="clearConfirm" autocomplete="off" placeholder="Wpisz USUŃ" aria-label="Wpisz USUŃ, aby potwierdzić">
